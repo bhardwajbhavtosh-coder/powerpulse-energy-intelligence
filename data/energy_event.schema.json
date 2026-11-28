@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powerpulse.demo/schemas/energy-event.v1.json",
+  "title": "PowerPulse Energy Meter Event",
+  "description": "Versioned event contract for interval and real-time energy telemetry.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "schema_version", "event_time", "ingest_time", "site_id", "meter_id", "region", "metric", "value", "unit", "quality"],
+  "properties": {
+    "event_id": { "type": "string", "format": "uuid" },
+    "schema_version": { "const": "1.0.0" },
+    "event_time": { "type": "string", "format": "date-time", "description": "Source event time; use this for event-time windows." },
+    "ingest_time": { "type": "string", "format": "date-time", "description": "Broker or edge ingestion time; retained for latency measurement." },
+    "site_id": { "type": "string", "minLength": 1 },
+    "meter_id": { "type": "string", "minLength": 1 },
+    "region": { "type": "string", "enum": ["western", "coastal", "central"] },
+    "metric": { "type": "string", "enum": ["active_power", "energy_import", "energy_export", "voltage", "carbon_intensity", "renewable_fraction"] },
+    "value": { "type": "number" },
+    "unit": { "type": "string", "enum": ["kW", "kWh", "V", "gCO2/kWh", "fraction"] },
+    "quality": { "type": "string", "enum": ["measured", "estimated", "corrected"] },
+    "sequence_number": { "type": "integer", "minimum": 0 },
+    "source_partition": { "type": "integer", "minimum": 0 },
+    "source_offset": { "type": "integer", "minimum": 0 },
+    "metadata": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean", "null"] } }
+  }
+}
