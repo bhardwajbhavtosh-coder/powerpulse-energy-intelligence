@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "powerpulse-energy-intelligence"
+version = "1.0.0"
+description = "Real-time energy telemetry pipeline and intelligence API"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+powerpulse = "powerpulse.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "backend"}
+
+[tool.setuptools.packages.find]
+where = ["backend"]
