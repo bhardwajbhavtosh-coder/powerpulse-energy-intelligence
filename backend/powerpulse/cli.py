@@ -64,9 +64,30 @@ def main(argv: list[str] | None = None) -> int:
     replay = commands.add_parser("replay", help="Replay immutable bronze events (idempotent by default)")
     replay.add_argument("--reset-derived", action="store_true", help="Rebuild silver/gold/DLQ from bronze for a full replay")
     commands.add_parser("report", help="Print pipeline quality and storage counts")
+    publish = commands.add_parser("publish-kafka", help="Publish generated telemetry to Kafka or Redpanda (optional extra)")
+    publish.add_argument("--brokers", default="localhost:19092")
+    publish.add_argument("--topic", default="energy.telemetry.v1")
+    publish.add_argument("--count", type=int, default=120)
+    publish.add_argument("--seed", type=int, default=42)
+    consume = commands.add_parser("consume-kafka", help="Consume Kafka telemetry into the local warehouse")
+    consume.add_argument("--brokers", default="localhost:19092")
+    consume.add_argument("--topic", default="energy.telemetry.v1")
+    consume.add_argument("--group-id", default="powerpulse-local-v1")
+    consume.add_argument("--from-beginning", action="store_true")
     args = parser.parse_args(argv)
     store = EventStore(args.db)
     pipeline = EnergyPipeline(store)
+    if args.command == "publish-kafka":
+        from .kafka_adapter import publish_events
+        if args.count < 1 or args.count > 1_000_000:
+            parser.error("--count must be between 1 and 1,000,000")
+        delivered = publish_events(generate_batch(args.count, args.seed), args.brokers, args.topic)
+        _print_json({"topic": args.topic, "delivered": delivered})
+        return 0
+    if args.command == "consume-kafka":
+        from .kafka_adapter import consume_events
+        consume_events(pipeline, args.brokers, args.topic, args.group_id, args.from_beginning)
+        return 0
     if args.command == "init":
         print(f"Initialized warehouse at {store.path.resolve()}")
         return 0

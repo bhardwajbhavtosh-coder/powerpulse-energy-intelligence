@@ -9,6 +9,9 @@ description = "Real-time energy telemetry pipeline and intelligence API"
 requires-python = ">=3.11"
 dependencies = []
 
+[project.optional-dependencies]
+kafka = ["confluent-kafka>=2.3"]
+
 [project.scripts]
 powerpulse = "powerpulse.cli:main"
 

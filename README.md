@@ -1,12 +1,12 @@
 # PowerPulse — Real-Time Energy Intelligence
 
-PowerPulse is a runnable, end-to-end data engineering demo for energy telemetry. It pairs a live operations dashboard with a Python ingestion and processing service, a persistent SQLite warehouse, anomaly signals, and replayable event history. It runs locally with **Python 3.11+ and no third-party runtime dependencies**.
+PowerPulse is a runnable data engineering project for energy telemetry. It pairs an operations dashboard with a Python event pipeline, SQLite bronze/silver/gold warehouse, anomaly signals, event-time handling, replay, REST endpoints, and optional Kafka/Redpanda integration. The core app uses Python 3.11+ and the standard library; Kafka support is an optional extra.
 
-> The included meter readings are simulated. This project does not connect to real meters or control grid equipment.
+> Meter readings are simulated. The demo does not connect to physical meters or control grid equipment.
 
-## Start the full project
+## Run the application
 
-From the repository root, open PowerShell, Terminal, or a shell:
+From the project root:
 
 ```bash
 python --version
@@ -14,80 +14,98 @@ python -m backend.powerpulse.cli init
 python -m backend.powerpulse.cli serve
 ```
 
-Open **http://127.0.0.1:8000**. The first start seeds an illustrative dataset into `data/powerpulse.db`; the dashboard then reads demand, carbon, renewable mix, site aggregates, and pipeline health from the Python API. The API and dashboard share the same origin. Press `Ctrl+C` to stop.
+Open **http://127.0.0.1:8000**. The server seeds an example dataset when the warehouse is empty. The dashboard reads metrics and pipeline health from the local Python API; the API also exposes site aggregates and anomaly signals. The browser falls back to its built-in telemetry simulation if opened directly as a file. Press `Ctrl+C` to stop the server.
 
-Want a fresh local virtual environment? `python -m venv .venv`, activate it, then optionally run `python -m pip install -e .` to install the `powerpulse` CLI. Without installing, the `python -m backend.powerpulse.cli ...` commands above work directly from the project root.
+To watch new meter events update the dashboard, use a second terminal from the project root:
 
-## Data-engineering features
+```bash
+python -m backend.powerpulse.cli simulate --count 40 --interval 0.5
+```
 
-- **Bronze → silver → gold:** immutable raw envelopes and broker coordinates; validated, typed, deduplicated silver events; incrementally maintained 15-minute site demand aggregates.
-- **Event-time semantics:** UTC timestamps, a 30-second watermark delay, 15-minute allowed lateness, and dead-letter routing for records beyond the correction window.
-- **Quality contracts:** versioned event schema, required-field and unit validation, finite numeric values, timestamp time-zone checks, sequence metadata, and counters for invalid, duplicate, and late events.
-- **Idempotency and recovery:** event UUID primary key in silver; retries are safe; bronze retains every attempt; replay can rebuild derived tables without discarding raw input.
-- **Anomaly detection:** rolling median and median absolute deviation (robust Z-score) per site and metric, with explained severity and baseline stored alongside each signal.
-- **Operational API:** health, aggregate metrics, site windows, anomaly signals, pipeline counters, and a bounded batch-ingest endpoint.
-- **Local persistence:** SQLite WAL mode, foreign keys, time-oriented indexes, and a database file that is ignored by Git.
-- **Reproducible deployment:** standard-library-only service and Docker Compose option.
+Each event is validated, persisted, aggregated, and made available through the API. No pip install or cloud credentials are needed for the local pipeline.
+
+## Data engineering features
+
+- **Bronze → silver → gold:** bronze stores every raw attempt and its source; silver holds validated and deduplicated typed events; gold contains incrementally maintained 15-minute site demand aggregates.
+- **Event time:** timestamps normalize to UTC; processing uses a 30-second watermark delay and 15-minute allowed lateness. Beyond-window events go to the dead-letter table; allowed late events correct aggregates.
+- **Data quality:** versioned schema contract, strict fields and units, timestamp/time-zone checks, finite numeric values, sequence-gap counters, duplicate detection, and dead-letter reasons.
+- **Idempotency and replay:** event UUID primary key in silver; bronze remains append-only. Replay is safe by default, and `--reset-derived` rebuilds derived tables from retained raw events.
+- **Anomaly detection:** per-site/per-metric rolling median and median absolute deviation (robust Z-score) with severity and human-readable explanation.
+- **Kafka adapter:** optional Kafka/Redpanda producer and consumer, partition keys by meter, manual offset commit after durable processing, and broker coordinates recorded in silver.
+- **Operations:** bounded batch-ingest API, 10-second ingest rate, event freshness age, quality ratio, watermark, and layer counts.
+- **Local durability:** SQLite WAL, foreign keys, indexes, database ignored by Git, and Docker Compose volume persistence.
 
 ## CLI cookbook
 
 ```bash
-# Generate a bounded deterministic batch (also creates an illustrative anomaly)
-python -m backend.powerpulse.cli simulate --count 120
+# Initialize the local SQLite warehouse
+python -m backend.powerpulse.cli init
 
-# Send generated meter events over time
+# Create a deterministic batch, including a demo demand spike
+python -m backend.powerpulse.cli simulate --count 120 --seed 42
+
+# Run a paced local telemetry simulation
 python -m backend.powerpulse.cli simulate --count 40 --interval 0.5
 
-# Ingest one JSON object per line
+# Ingest newline-delimited event JSON (update sample timestamps to current UTC first)
 python -m backend.powerpulse.cli ingest data/sample_events.jsonl
 
-# Inspect bronze/silver/gold, dead-letter, and anomaly counts
+# Inspect pipeline and table counts
 python -m backend.powerpulse.cli report
 
-# Reprocess bronze safely; existing event IDs are recognized as duplicates
+# Replay original bronze inputs; already processed IDs are harmless duplicates
 python -m backend.powerpulse.cli replay
 
-# Rebuild silver, gold, signals, and dead-letter records from retained bronze
+# Rebuild silver, gold, anomaly, and dead-letter tables from bronze
 python -m backend.powerpulse.cli replay --reset-derived
 ```
 
-`--db path/to/file.db` can precede any command to choose a separate warehouse. `simulate --seed N` makes generated values reproducible. A source event can include `source_partition` and `source_offset` for broker lineage.
+Add `--db path/to/file.db` **before** a subcommand to use a separate warehouse. `simulate --seed N` makes generated values repeatable.
+
+## Optional Kafka / Redpanda
+
+Point the adapter at a running Kafka-compatible broker. Install the optional client:
+
+```bash
+python -m pip install -e ".[kafka]"
+```
+
+Start the consumer first, then publish generated events from a second terminal:
+
+```bash
+python -m backend.powerpulse.cli consume-kafka --brokers localhost:9092 --topic energy.telemetry.v1 --from-beginning
+python -m backend.powerpulse.cli publish-kafka --brokers localhost:9092 --topic energy.telemetry.v1 --count 120
+```
+
+The consumer uses at-least-once delivery with manual commit after each event is saved to silver or dead-letter storage. UUID deduplication makes redelivery safe. Configure broker TLS/SASL and ACLs for a real deployment; these local examples assume a trusted development broker.
 
 ## HTTP API
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/health` | Service and version health |
-| `GET` | `/api/metrics` | Current demand, carbon intensity, renewable share, and anomaly count |
-| `GET` | `/api/sites` | Latest site-level 15-minute aggregates |
-| `GET` | `/api/signals` | Recent scored anomaly signals and explanations |
-| `GET` | `/api/pipeline` | Layer counts, quality ratio, late events, lag, and watermark |
-| `POST` | `/api/ingest` | One event or a JSON array of up to 5,000 events |
+| `GET` | `/health` | Service health and version |
+| `GET` | `/api/metrics` | Current aggregate demand, carbon intensity, renewable share, anomaly count |
+| `GET` | `/api/sites` | Latest site-level 15-minute aggregate windows |
+| `GET` | `/api/signals` | Recent anomaly scores and explanations |
+| `GET` | `/api/pipeline` | Layer counts, quality, event freshness, ingest rate, and watermark |
+| `POST` | `/api/ingest` | One event or up to 5,000 JSON events |
 
-Example ingest request:
+The ingest API responds `202` if the whole batch is processed or `207` if some records are dead-lettered. Invalid payloads remain in bronze with a rejection reason. The local API has no authentication; keep it bound to localhost and do not expose it to the public internet.
 
-```bash
-curl -X POST http://127.0.0.1:8000/api/ingest \
-  -H "Content-Type: application/json" \
-  --data-binary @data/sample_event.json
-```
+## Data contract and warehouse
 
-`/api/ingest` responds with `202` when the batch is accepted, or `207` if one or more records are sent to the dead-letter table. Invalid records remain inspectable in bronze with a machine-readable rejection reason. This local demo API is intentionally unauthenticated; keep it bound to localhost and do not expose it to the public internet.
+The event JSON Schema is at [`data/energy_event.schema.json`](data/energy_event.schema.json); stream semantics and SLO examples are in [`data/streaming_design.md`](data/streaming_design.md). Sample NDJSON is in [`data/sample_events.jsonl`](data/sample_events.jsonl); update its example timestamps to current UTC before ingestion so they fall within the configured lateness window.
 
-## Event contract and storage
+SQLite stores `bronze_events`, `silver_events`, `dead_letter_events`, `gold_site_energy_15m`, `anomaly_signals`, and `pipeline_counters`. The SQL model in `sql/` illustrates a production warehouse/dbt transformation; local gold aggregates are maintained directly by the Python pipeline.
 
-The event contract lives in [`data/energy_event.schema.json`](data/energy_event.schema.json); processing policy and SLO examples are in [`data/streaming_design.md`](data/streaming_design.md). The Python service performs equivalent runtime validation and uses three compatible units per metric. Sample NDJSON is in [`data/sample_events.jsonl`](data/sample_events.jsonl).
-
-The Python runtime writes `bronze_events`, `silver_events`, `dead_letter_events`, `gold_site_energy_15m`, `anomaly_signals`, and `pipeline_counters`. The SQL file in `sql/` is an illustrative warehouse/dbt-style model for a production silver source, while SQLite gold aggregates are maintained directly by the running pipeline.
-
-## Run with Docker
+## Docker
 
 ```bash
 docker compose up --build
 ```
 
-Open **http://127.0.0.1:8000**. The named volume `powerpulse-data` retains the SQLite warehouse across container restarts.
+Open **http://127.0.0.1:8000**. The named `powerpulse-data` volume retains the SQLite database across restarts.
 
 ## Production architecture path
 
-The local service is deliberately executable without a cloud account. The production design maps the same contract and processing rules to MQTT/edge buffering → Kafka or Redpanda → Flink event-time jobs → Iceberg bronze/silver/gold tables → a secured serving API. See [`data/streaming_design.md`](data/streaming_design.md) for partitioning, replay, schema evolution, quality contracts, and SLO guidance. Production infrastructure and credentials are not bundled here.
+The local implementation is executable without external infrastructure. A production evolution maps the same event contract to MQTT/edge buffering → Kafka or Redpanda → Flink event-time jobs → Iceberg bronze/silver/gold tables → a secured serving API. See [`data/streaming_design.md`](data/streaming_design.md) for partitioning, replay, schema evolution, data quality, and SLO guidance. This repository does not provision those production services.

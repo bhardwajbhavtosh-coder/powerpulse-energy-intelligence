@@ -92,10 +92,10 @@ class EnergyPipeline:
 
     def replay_bronze(self, source_prefix: str | None = None) -> dict[str, Any]:
         with self.store.connect() as conn:
-            query = "SELECT raw_json FROM bronze_events"
+            query = "SELECT raw_json FROM bronze_events WHERE source NOT LIKE 'replay%'"
             params: tuple[Any, ...] = ()
             if source_prefix:
-                query += " WHERE source LIKE ?"
+                query += " AND source LIKE ?"
                 params = (source_prefix + "%",)
             query += " ORDER BY bronze_id"
             payloads = [json.loads(row[0]) for row in conn.execute(query, params)]
